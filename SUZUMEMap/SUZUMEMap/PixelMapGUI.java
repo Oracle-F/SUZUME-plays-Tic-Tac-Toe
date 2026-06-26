@@ -1,0 +1,733 @@
+package com.mycompany.suzumemap;
+
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.*;
+import java.util.*;
+
+
+public class PixelMapGUI extends JFrame {
+    
+    private int[][] map;
+    private ShortestPath.Result shortestPathResult;
+    
+    private MapPanel mapPanel;
+    private JLabel statusLabel;
+    private JLabel posLabel;
+    private JComboBox<String> pathSelector;
+    private JButton showPathsButton;
+    private JButton hidePathsButton;
+    private JButton startJourneyButton;
+    private JButton resetButton;
+    private JButton upButton, downButton, leftButton, rightButton;
+    private JButton resetPosButton;
+    
+    private boolean isJourneyActive = false;
+    private int currentRow = 0, currentCol = 0;
+    private int totalStations = 0;
+    private int completedStations = 0;
+
+    private java.util.List<int[]> walkedPath = new ArrayList<>();
+
+
+    private static final Color COLOR_EMPTY = new Color(230, 230, 230);
+    private static final Color COLOR_WALL = new Color(50, 50, 50);
+    private static final Color COLOR_STATION = new Color(0, 100, 200);
+    private static final Color COLOR_DEST = new Color(200, 0, 0);
+    
+    private static final Color[] PATH_COLORS = {
+        new Color(255, 120, 0, 180),   
+        new Color(0, 180, 0, 180),     
+        new Color(160, 80, 200, 180),  
+        new Color(0, 150, 200, 180)    
+    };
+
+    private static final Color COLOR_WALKED_PATH = new Color(255, 200, 0, 150);  // 黄色
+    
+    public PixelMapGUI() {
+        setTitle("Suzume Map - 像素地图 | 自由行走模式");
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(1200, 850);
+        setLocationRelativeTo(null);
+        
+        loadMapData();
+        initUI();
+
+        
+        if (map != null) {
+            mapPanel.setMap(map);
+            statusLabel.setText("地图加载完成 | 大小: " + map.length + "x" + map[0].length);
+        }
+    }
+    
+    private void loadMapData() {
+        try {
+            String[] files = {"piece_TL.png", "piece_TR.png", "piece_BL.png", "piece_BR.png"};
+            int[][] tl = PixelReader.readImage(files[0]);
+            int[][] tr = PixelReader.readImage(files[1]);
+            int[][] bl = PixelReader.readImage(files[2]);
+            int[][] br = PixelReader.readImage(files[3]);
+            
+            int[][] bigMap = MapAssembler.mergeMap(tl, tr, bl, br);
+            MapAssembler.removeFakeDestinations(bigMap);
+            this.map = bigMap;
+            this.shortestPathResult = ShortestPath.findAllShortestPaths(map, 4);
+            
+        } catch (Exception e) {
+            e.printStackTrace();
+            JOptionPane.showMessageDialog(this, "加载地图失败: " + e.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+    
+    private void initUI() {
+        setLayout(new BorderLayout());
+        
+        mapPanel = new MapPanel();
+        JScrollPane scrollPane = new JScrollPane(mapPanel);
+        scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        add(scrollPane, BorderLayout.CENTER);
+        
+        add(createTopPanel(), BorderLayout.NORTH);
+        add(createBottomPanel(), BorderLayout.SOUTH);
+    }
+    
+    private JPanel createTopPanel() {
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 8));
+        panel.setBackground(new Color(240, 240, 240));
+        
+        showPathsButton = new JButton("🔍 显示最短路径");
+        showPathsButton.setFont(new Font("微软雅黑", Font.BOLD, 12));
+        showPathsButton.setBackground(new Color(100, 150, 200));
+        showPathsButton.addActionListener(e -> showShortestPaths());
+        panel.add(showPathsButton);
+        
+        hidePathsButton = new JButton("🙈 隐藏路径");
+        hidePathsButton.setFont(new Font("微软雅黑", Font.BOLD, 12));
+        hidePathsButton.setBackground(new Color(180, 180, 180));
+        hidePathsButton.addActionListener(e -> hidePaths());
+        hidePathsButton.setEnabled(false);
+        panel.add(hidePathsButton);
+        
+        panel.add(new JLabel("选择路径:"));
+        pathSelector = new JComboBox<>();
+        pathSelector.setPreferredSize(new Dimension(200, 25));
+        pathSelector.setFont(new Font("微软雅黑", Font.PLAIN, 11));
+        pathSelector.addActionListener(e -> displaySelectedPath());
+        panel.add(pathSelector);
+        
+        panel.add(new JSeparator(SwingConstants.VERTICAL));
+        
+        startJourneyButton = new JButton("🚀 开始旅程");
+        startJourneyButton.setFont(new Font("微软雅黑", Font.BOLD, 12));
+        startJourneyButton.setBackground(new Color(100, 200, 100));
+        startJourneyButton.addActionListener(e -> startJourney());
+        panel.add(startJourneyButton);
+        
+        resetButton = new JButton("🗺️ 重置旅程");
+        resetButton.setFont(new Font("微软雅黑", Font.PLAIN, 12));
+        resetButton.addActionListener(e -> resetJourney());
+        resetButton.setEnabled(false);
+        panel.add(resetButton);
+        
+        return panel;
+    }
+    
+    private JPanel createBottomPanel() {
+        JPanel mainPanel = new JPanel(new BorderLayout());
+        mainPanel.setBackground(new Color(50, 50, 70));
+        mainPanel.setPreferredSize(new Dimension(1200, 110));
+        
+        JPanel statusPanel = new JPanel(new GridLayout(1, 2));
+        statusPanel.setBackground(new Color(50, 50, 70));
+        statusPanel.setPreferredSize(new Dimension(1200, 35));
+        
+        statusLabel = new JLabel("就绪");
+        statusLabel.setForeground(Color.WHITE);
+        statusLabel.setFont(new Font("微软雅黑", Font.PLAIN, 12));
+        statusLabel.setBorder(BorderFactory.createEmptyBorder(0, 15, 0, 0));
+        statusPanel.add(statusLabel);
+        
+        posLabel = new JLabel("");
+        posLabel.setForeground(new Color(255, 200, 100));
+        posLabel.setFont(new Font("微软雅黑", Font.BOLD, 12));
+        posLabel.setHorizontalAlignment(SwingConstants.RIGHT);
+        posLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 15));
+        statusPanel.add(posLabel);
+        
+        JPanel directionPanel = createDirectionPanel();
+        
+        mainPanel.add(statusPanel, BorderLayout.NORTH);
+        mainPanel.add(directionPanel, BorderLayout.SOUTH);
+        
+        return mainPanel;
+    }
+    
+    private JPanel createDirectionPanel() {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setBackground(new Color(60, 60, 80));
+        panel.setBorder(BorderFactory.createEmptyBorder(5, 0, 5, 0));
+        
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(3, 8, 3, 8);
+        
+        upButton = createDirectionButton("▲", "Up");
+        gbc.gridx = 1;
+        gbc.gridy = 0;
+        panel.add(upButton, gbc);
+        
+        leftButton = createDirectionButton("◀", "Left");
+        gbc.gridx = 0;
+        gbc.gridy = 1;
+        panel.add(leftButton, gbc);
+        
+        downButton = createDirectionButton("▼", "Down");
+        gbc.gridx = 1;
+        gbc.gridy = 1;
+        panel.add(downButton, gbc);
+        
+        rightButton = createDirectionButton("▶", "Right");
+        gbc.gridx = 2;
+        gbc.gridy = 1;
+        panel.add(rightButton, gbc);
+        
+        resetPosButton = new JButton("📍 回到起点");
+        resetPosButton.setFont(new Font("微软雅黑", Font.BOLD, 11));
+        resetPosButton.setBackground(new Color(200, 150, 50));
+        resetPosButton.setForeground(Color.WHITE);
+        resetPosButton.setPreferredSize(new Dimension(100, 45));
+        resetPosButton.addActionListener(e -> resetPosition());
+        gbc.gridx = 3;
+        gbc.gridy = 1;
+        panel.add(resetPosButton, gbc);
+        
+        enableDirectionButtons(false);
+        
+        return panel;
+    }
+    
+    private JButton createDirectionButton(String text, String direction) {
+        JButton btn = new JButton(text);
+        btn.setFont(new Font("微软雅黑", Font.BOLD, 20));
+        btn.setPreferredSize(new Dimension(60, 50));
+        btn.setBackground(new Color(100, 150, 200));
+        btn.addActionListener(e -> moveDirection(direction));
+        return btn;
+    }
+    
+    private void enableDirectionButtons(boolean enabled) {
+        upButton.setEnabled(enabled);
+        downButton.setEnabled(enabled);
+        leftButton.setEnabled(enabled);
+        rightButton.setEnabled(enabled);
+        resetPosButton.setEnabled(enabled);
+    }
+    
+    private void showShortestPaths() {
+        if (shortestPathResult == null || shortestPathResult.paths.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "未找到经过4个车站的路径！", "无路径", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        
+        java.util.List<java.util.List<String>> paths = shortestPathResult.paths;
+        int steps = shortestPathResult.steps;
+        
+        pathSelector.removeAllItems();
+        for (int i = 0; i < paths.size(); i++) {
+            String colorName = switch (i % 4) {
+                case 0 -> "橙";
+                case 1 -> "绿";
+                case 2 -> "紫";
+                default -> "蓝";
+            };
+            pathSelector.addItem("路径 " + (i + 1) + " (" + colorName + ", " + steps + "步)");
+        }
+        
+        if (paths.size() == 1) {
+            displaySelectedPath();
+        }
+        
+        showPathsButton.setEnabled(false);
+        hidePathsButton.setEnabled(true);
+        
+        statusLabel.setText("找到 " + paths.size() + " 条最短路径");
+    }
+    
+    private void hidePaths() {
+        mapPanel.clearAllPaths();
+        showPathsButton.setEnabled(true);
+        hidePathsButton.setEnabled(false);
+        statusLabel.setText("路径已隐藏");
+    }
+    
+    private void displaySelectedPath() {
+        if (shortestPathResult == null) return;
+        
+        int index = pathSelector.getSelectedIndex();
+        if (index < 0 || index >= shortestPathResult.paths.size()) return;
+        
+        mapPanel.setAllPathsWithColors(shortestPathResult.paths, index);
+        statusLabel.setText("已显示路径 " + (index + 1));
+    }
+    
+    private void startJourney() {
+        if (shortestPathResult == null || shortestPathResult.paths.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请先点击「显示最短路径」！", "提示", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        
+        int confirm = JOptionPane.showConfirmDialog(this,
+            "开始自由旅程！\n\n规则说明：\n" +
+            "• 可以随意在迷宫中行走（不能走障碍物）\n" +
+            "• 不能重复走同一个格子\n" +
+            "• 每到一个蓝色车站需玩 Tic-Tac-Toe 游戏\n" +
+            "• 游戏失败会返回起点，已走路径清空\n" +
+            "• 到达红色终点即胜利！\n\n" +
+            "确定开始吗？",
+            "开始旅程", JOptionPane.YES_NO_OPTION);
+        
+        if (confirm != JOptionPane.YES_OPTION) return;
+        
+        isJourneyActive = true;
+        currentRow = 0;
+        currentCol = 0;
+        completedStations = 0;
+        walkedPath.clear();
+        walkedPath.add(new int[]{0, 0});
+
+        totalStations = 0;
+        for (int r = 0; r < map.length; r++) {
+            for (int c = 0; c < map[0].length; c++) {
+                if (map[r][c] == 2) totalStations++;
+            }
+        }
+        
+        mapPanel.setWalkedPath(walkedPath);
+        mapPanel.setCurrentPosition(currentRow, currentCol);
+        mapPanel.clearAllPaths();  
+        
+        enableDirectionButtons(true);
+        startJourneyButton.setEnabled(false);
+        resetButton.setEnabled(true);
+        showPathsButton.setEnabled(false);
+        hidePathsButton.setEnabled(false);
+        pathSelector.setEnabled(false);
+        
+        updateStatus();
+        statusLabel.setText("🚶 自由行走！使用方向键移动，不能重复走格子");
+    }
+    
+    private void moveDirection(String direction) {
+        if (!isJourneyActive) {
+            statusLabel.setText("请先点击「开始旅程」！");
+            return;
+        }
+        
+        int[] delta = getDirectionDelta(direction);
+        int newRow = currentRow + delta[0];
+        int newCol = currentCol + delta[1];
+        
+        if (newRow < 0 || newRow >= map.length || newCol < 0 || newCol >= map[0].length) {
+            statusLabel.setText("❌ 不能走出边界！");
+            return;
+        }
+        
+        if (map[newRow][newCol] == 1) {
+            statusLabel.setText("❌ 前方是障碍物，不能通过！");
+            return;
+        }
+        
+        if (isVisited(newRow, newCol)) {
+            statusLabel.setText("❌ 不能重复走同一个格子！");
+            return;
+        }
+        
+        currentRow = newRow;
+        currentCol = newCol;
+        walkedPath.add(new int[]{currentRow, currentCol});
+        
+        mapPanel.setWalkedPath(walkedPath);
+        mapPanel.setCurrentPosition(currentRow, currentCol);
+        updateStatus();
+        
+        if (map[currentRow][currentCol] == 2) {
+            playStationGame();
+        }
+        else if (map[currentRow][currentCol] == 3) {
+            finishJourney(true);
+        }
+    }
+    
+    private boolean isVisited(int row, int col) {
+        for (int[] pos : walkedPath) {
+            if (pos[0] == row && pos[1] == col) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    private void playStationGame() {
+    isJourneyActive = false;
+    enableDirectionButtons(false);
+
+    String[] modes = {"Classical", "Reverse", "Order5", "Ultimate"};
+    
+    JPanel panel = new JPanel(new GridLayout(2, 2, 10, 10));
+    panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+    
+    JComboBox<String> modeCombo = new JComboBox<>(modes);
+    modeCombo.setSelectedIndex(0);
+    panel.add(new JLabel("Game Mode:"));
+    panel.add(modeCombo);
+    
+    String[] difficulties = {"Easy", "Medium", "Hard"};
+    JComboBox<String> diffCombo = new JComboBox<>(difficulties);
+    diffCombo.setSelectedIndex(1);  
+    panel.add(new JLabel("Difficulty:"));
+    panel.add(diffCombo);
+    
+    int choice = JOptionPane.showConfirmDialog(
+        this,
+        panel,
+        "Select Tic-Tac-Toe Settings",
+        JOptionPane.OK_CANCEL_OPTION,
+        JOptionPane.PLAIN_MESSAGE
+    );
+    
+    if (choice != JOptionPane.OK_OPTION) {
+        statusLabel.setText("⏹️ 游戏已取消，继续旅程");
+        isJourneyActive = true;
+        enableDirectionButtons(true);
+        return;
+    }
+    
+    String mode = (String) modeCombo.getSelectedItem();
+    int diff = diffCombo.getSelectedIndex();  
+    
+    statusLabel.setText("🎮 开始 " + mode + " (" + difficulties[diff] + ")...");
+
+    SwingUtilities.invokeLater(() -> {
+        TTTGUIDialog dialog = new TTTGUIDialog(PixelMapGUI.this, mode, diff);
+        boolean playerWon = dialog.getResult();
+
+        if (playerWon) {
+            completedStations++;
+            statusLabel.setText("✅ 游戏胜利！继续前进 (已完成 " + completedStations + "/" + totalStations + " 个车站)");
+            isJourneyActive = true;
+            enableDirectionButtons(true);
+            updateStatus();
+        } else {
+            statusLabel.setText("❌ 游戏失败！返回起点重新开始...");
+            JOptionPane.showMessageDialog(PixelMapGUI.this, 
+                "游戏失败！返回起点重新开始旅程。",
+                "失败", JOptionPane.WARNING_MESSAGE);
+            resetToStart();
+        }
+    });
+}
+    
+    private void resetToStart() {
+        currentRow = 0;
+        currentCol = 0;
+        completedStations = 0;
+        walkedPath.clear();
+        walkedPath.add(new int[]{0, 0});
+        
+        mapPanel.setWalkedPath(walkedPath);
+        mapPanel.setCurrentPosition(currentRow, currentCol);
+        updateStatus();
+        
+        isJourneyActive = true;
+        enableDirectionButtons(true);
+        
+        statusLabel.setText("🔄 已返回起点，重新开始旅程");
+    }
+    
+    private void resetPosition() {
+        if (!isJourneyActive) return;
+        
+        currentRow = 0;
+        currentCol = 0;
+        completedStations = 0;
+        walkedPath.clear();
+        walkedPath.add(new int[]{0, 0});
+        
+        mapPanel.setWalkedPath(walkedPath);
+        mapPanel.setCurrentPosition(currentRow, currentCol);
+        updateStatus();
+        
+        statusLabel.setText("📍 已回到起点，已走路径清空");
+    }
+    
+    private void resetJourney() {
+        if (isJourneyActive) {
+            isJourneyActive = false;
+            enableDirectionButtons(false);
+        }
+        
+        mapPanel.clearWalkedPath();
+        mapPanel.clearCurrentPosition();
+        mapPanel.clearAllPaths();
+        mapPanel.repaint();
+        
+        statusLabel.setText("旅程已重置");
+        posLabel.setText("");
+        startJourneyButton.setEnabled(true);
+        resetButton.setEnabled(false);
+        showPathsButton.setEnabled(true);
+        pathSelector.setEnabled(true);
+        
+        currentRow = 0;
+        currentCol = 0;
+        completedStations = 0;
+        walkedPath.clear();
+    }
+    
+    private void finishJourney(boolean success) {
+        isJourneyActive = false;
+        enableDirectionButtons(false);
+        startJourneyButton.setEnabled(true);
+        resetButton.setEnabled(false);
+        showPathsButton.setEnabled(true);
+        pathSelector.setEnabled(true);
+        
+        if (success) {
+            statusLabel.setText("🏆 恭喜！成功到达终点！旅程完成！🏆");
+            posLabel.setText("🎉 完成！🎉");
+            JOptionPane.showMessageDialog(this, "🎉 恭喜！Suzume 成功完成旅程！🎉", "完成", JOptionPane.INFORMATION_MESSAGE);
+        } else {
+            statusLabel.setText("💀 旅程失败...");
+        }
+        
+        mapPanel.clearWalkedPath();
+    }
+    
+    private void updateStatus() {
+        posLabel.setText(String.format("位置: (%d, %d) | 已走: %d步 | 车站: %d/%d",
+            currentRow, currentCol, walkedPath.size() - 1, completedStations, totalStations));
+    }
+    
+    private int[] getDirectionDelta(String dir) {
+        switch (dir) {
+            case "Up": return new int[]{-1, 0};
+            case "Down": return new int[]{1, 0};
+            case "Left": return new int[]{0, -1};
+            case "Right": return new int[]{0, 1};
+            default: return new int[]{0, 0};
+        }
+    }
+
+    
+    class MapPanel extends JPanel {
+        private int[][] mapData;
+        private java.util.List<java.util.List<String>> allPaths;
+        private int selectedPathIndex = -1;
+        private int currentPosRow = -1;
+        private int currentPosCol = -1;
+        private java.util.List<int[]> walkedPath;
+
+        private final int CELL_W = 40;
+        private final int CELL_H = 24;
+        
+        private final java.util.Map<String, int[]> directionMap = new HashMap<>();
+        
+        public MapPanel() {
+            setBackground(new Color(220, 220, 220));
+            setPreferredSize(new Dimension(20 * CELL_W, 40 * CELL_H));
+            
+            directionMap.put("Up", new int[]{-1, 0});
+            directionMap.put("Down", new int[]{1, 0});
+            directionMap.put("Left", new int[]{0, -1});
+            directionMap.put("Right", new int[]{0, 1});
+        }
+        
+        public void setMap(int[][] map) {
+            this.mapData = map;
+            setPreferredSize(new Dimension(map[0].length * CELL_W, map.length * CELL_H));
+            revalidate();
+            repaint();
+        }
+        
+        public void setAllPathsWithColors(java.util.List<java.util.List<String>> paths, int selectedIndex) {
+            this.allPaths = paths;
+            this.selectedPathIndex = selectedIndex;
+            repaint();
+        }
+        
+        public void clearAllPaths() {
+            this.allPaths = null;
+            this.selectedPathIndex = -1;
+            repaint();
+        }
+        
+        public void setCurrentPosition(int row, int col) {
+            this.currentPosRow = row;
+            this.currentPosCol = col;
+            repaint();
+        }
+        
+        public void clearCurrentPosition() {
+            this.currentPosRow = -1;
+            this.currentPosCol = -1;
+            repaint();
+        }
+        
+        public void setWalkedPath(java.util.List<int[]> path) {
+            this.walkedPath = path;
+            repaint();
+        }
+        
+        public void clearWalkedPath() {
+            this.walkedPath = null;
+            repaint();
+        }
+        
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2d = (Graphics2D) g;
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            
+            if (mapData == null) {
+                g2d.drawString("加载地图中...", 20, 20);
+                return;
+            }
+            
+            int rows = mapData.length;
+            int cols = mapData[0].length;
+
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int x = c * CELL_W;
+                    int y = r * CELL_H;
+                    
+                    Color color = getCellColor(mapData[r][c]);
+                    g2d.setColor(color);
+                    g2d.fillRect(x, y, CELL_W - 1, CELL_H - 1);
+                    
+                    g2d.setColor(new Color(180, 180, 180));
+                    g2d.drawRect(x, y, CELL_W - 1, CELL_H - 1);
+                }
+            }
+
+            if (allPaths != null && !allPaths.isEmpty()) {
+                g2d.setStroke(new BasicStroke(3));
+                
+                for (int i = 0; i < allPaths.size(); i++) {
+                    java.util.List<String> path = allPaths.get(i);
+                    Color pathColor = PATH_COLORS[i % PATH_COLORS.length];
+                    if (i == selectedPathIndex) {
+                        g2d.setColor(pathColor);
+                        g2d.setStroke(new BasicStroke(4));
+                    } else {
+                        g2d.setColor(new Color(pathColor.getRed(), pathColor.getGreen(), pathColor.getBlue(), 80));
+                        g2d.setStroke(new BasicStroke(2));
+                    }
+                    drawOnePath(g2d, path);
+                }
+            }
+
+            if (walkedPath != null && walkedPath.size() > 1) {
+                g2d.setStroke(new BasicStroke(4));
+                g2d.setColor(COLOR_WALKED_PATH);
+                drawWalkedPath(g2d);
+            }
+            
+            drawStartAndDest(g2d);
+            
+            if (currentPosRow >= 0 && currentPosCol >= 0) {
+                drawCharacter(g2d, currentPosRow, currentPosCol);
+            }
+        }
+        
+        private Color getCellColor(int value) {
+            switch (value) {
+                case 0: return COLOR_EMPTY;
+                case 1: return COLOR_WALL;
+                case 2: return COLOR_STATION;
+                case 3: return COLOR_DEST;
+                default: return Color.PINK;
+            }
+        }
+        
+        private void drawOnePath(Graphics2D g2d, java.util.List<String> path) {
+            if (path == null || path.isEmpty()) return;
+            
+            int r = 0, c = 0;
+            
+            for (String dir : path) {
+                int[] delta = directionMap.get(dir);
+                if (delta == null) continue;
+                
+                int nr = r + delta[0];
+                int nc = c + delta[1];
+                
+                int x1 = c * CELL_W + CELL_W / 2;
+                int y1 = r * CELL_H + CELL_H / 2;
+                int x2 = nc * CELL_W + CELL_W / 2;
+                int y2 = nr * CELL_H + CELL_H / 2;
+                
+                g2d.drawLine(x1, y1, x2, y2);
+                
+                r = nr;
+                c = nc;
+            }
+        }
+        
+        private void drawWalkedPath(Graphics2D g2d) {
+            if (walkedPath == null || walkedPath.size() < 2) return;
+            
+            for (int i = 0; i < walkedPath.size() - 1; i++) {
+                int[] cur = walkedPath.get(i);
+                int[] next = walkedPath.get(i + 1);
+                
+                int x1 = cur[1] * CELL_W + CELL_W / 2;
+                int y1 = cur[0] * CELL_H + CELL_H / 2;
+                int x2 = next[1] * CELL_W + CELL_W / 2;
+                int y2 = next[0] * CELL_H + CELL_H / 2;
+                
+                g2d.drawLine(x1, y1, x2, y2);
+            }
+        }
+        
+        private void drawStartAndDest(Graphics2D g2d) {
+
+            g2d.setColor(new Color(0, 180, 0));
+            g2d.fillOval(2, 2, CELL_W - 5, CELL_H - 5);
+            g2d.setColor(Color.WHITE);
+            g2d.setFont(new Font("Arial", Font.BOLD, Math.max(8, CELL_H / 3)));
+            g2d.drawString("S", CELL_W / 3, CELL_H * 2 / 3);
+
+            int destRow = mapData.length - 1;
+            int destCol = mapData[0].length - 1;
+            int x = destCol * CELL_W;
+            int y = destRow * CELL_H;
+            
+            g2d.setColor(new Color(200, 0, 0));
+            g2d.fillOval(x + 2, y + 2, CELL_W - 5, CELL_H - 5);
+            g2d.setColor(Color.WHITE);
+            g2d.drawString("D", x + CELL_W / 3, y + CELL_H * 2 / 3);
+        }
+        
+        private void drawCharacter(Graphics2D g2d, int row, int col) {
+            int x = col * CELL_W;
+            int y = row * CELL_H;
+
+            g2d.setColor(new Color(255, 120, 0));
+            g2d.fillOval(x + 2, y + 2, CELL_W - 4, CELL_H - 4);
+
+            g2d.setColor(Color.WHITE);
+            g2d.fillOval(x + CELL_W / 4, y + CELL_H / 3, CELL_W / 6, CELL_H / 6);
+            g2d.fillOval(x + CELL_W / 2, y + CELL_H / 3, CELL_W / 6, CELL_H / 6);
+            
+            g2d.setColor(Color.BLACK);
+            g2d.fillOval(x + CELL_W / 4 + 1, y + CELL_H / 3 + 1, CELL_W / 10, CELL_H / 10);
+            g2d.fillOval(x + CELL_W / 2 + 1, y + CELL_H / 3 + 1, CELL_W / 10, CELL_H / 10);
+        }
+    }
+    
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new PixelMapGUI().setVisible(true));
+    }
+}
